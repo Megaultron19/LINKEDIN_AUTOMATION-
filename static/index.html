@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead Finder & Mailer</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px; color: #1a1a1a; background: #f6f7f9; }
+  h1 { margin: 0 0 4px; }
+  section { background: #fff; border: 1px solid #e2e4e8; border-radius: 8px; padding: 16px 20px; margin: 16px 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  label { display: block; font-size: .85rem; margin: 8px 0 4px; color: #444; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ccd; border-radius: 6px; font: inherit; }
+  textarea { min-height: 160px; }
+  .row { display: grid; grid-template-columns: 2fr 3fr 1fr; gap: 12px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  button { margin-top: 12px; padding: 8px 16px; border: 0; border-radius: 6px; background: #0a66c2; color: #fff; font: inherit; cursor: pointer; }
+  button.secondary { background: #e8eaee; color: #1a1a1a; }
+  #status { font-size: .9rem; color: #333; white-space: pre-wrap; }
+  .hint { font-size: .8rem; color: #666; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+  .table-wrap { max-height: 420px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Lead Finder & Mailer</h1>
+<div id="status">Loading status...</div>
+
+<section>
+  <h2>1. Search businesses</h2>
+  <div class="row">
+    <div><label for="q">Category</label><input id="q" placeholder="pharmacy, software company, startup..."></div>
+    <div><label for="locs">Locations (comma separated)</label><input id="locs" placeholder="Delhi, Mumbai, Bangalore"></div>
+    <div><label for="limit">How many</label><input id="limit" type="number" value="100" min="1" max="5000"></div>
+  </div>
+  <p class="hint">Each location gives up to 60 results. Add more locations or areas to reach larger numbers.</p>
+  <button onclick="search()">Search</button>
+</section>
+
+<section>
+  <h2>2. Or import a CSV</h2>
+  <p class="hint">Columns: name, phone, website, address, email, category</p>
+  <input id="csv" type="file" accept=".csv">
+  <button onclick="importCsv()">Import</button>
+</section>
+
+<section>
+  <h2>3. Find emails from websites</h2>
+  <button onclick="post('/enrich')">Find emails</button>
+</section>
+
+<section>
+  <h2>4. Write and send email</h2>
+  <label for="subject">Subject</label>
+  <input id="subject" placeholder="Quick question for $company">
+  <label for="body">Body</label>
+  <textarea id="body" placeholder="Hi $name team,&#10;&#10;I came across $website and..."></textarea>
+  <p class="hint">Placeholders: $name $company $website $phone $address $email $category. An unsubscribe link is added automatically.</p>
+  <div class="row2">
+    <div><label for="sendLimit">Send to how many</label><input id="sendLimit" type="number" value="50" min="1"></div>
+    <div><label for="delay">Seconds between emails</label><input id="delay" type="number" value="5" min="0"></div>
+    <div><label for="sendCat">Only category (optional)</label><input id="sendCat"></div>
+  </div>
+  <button onclick="send()">Send</button>
+</section>
+
+<section>
+  <h2>Contacts <span id="count"></span></h2>
+  <button class="secondary" onclick="loadContacts()">Refresh</button>
+  <button class="secondary" onclick="clearAll()">Clear all</button>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Name</th><th>Phone</th><th>Website</th><th>Email</th><th>Category</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+
+async function post(url, body, method = "POST") {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) alert(data.detail || "Request failed");
+  refresh();
+  return data;
+}
+
+function search() {
+  post("/search", { query: $("q").value, locations: $("locs").value.split(","), limit: +$("limit").value });
+}
+
+async function importCsv() {
+  const file = $("csv").files[0];
+  if (!file) return alert("Pick a CSV file");
+  const res = await post("/import", { csv: await file.text() });
+  alert(`Added ${res.added} contacts`);
+}
+
+function send() {
+  if (!confirm(`Send to up to ${$("sendLimit").value} contacts?`)) return;
+  post("/send", { subject: $("subject").value, body: $("body").value, limit: +$("sendLimit").value, delay: +$("delay").value, category: $("sendCat").value });
+}
+
+function clearAll() {
+  if (confirm("Delete all contacts?")) post("/contacts", null, "DELETE");
+}
+
+async function loadContacts() {
+  const list = await (await fetch("/contacts")).json();
+  $("count").textContent = `(${list.length})`;
+  $("rows").replaceChildren(...list.map(c => {
+    const tr = document.createElement("tr");
+    for (const v of [c.name, c.phone, c.website, c.email, c.category, c.unsubscribed ? "unsubscribed" : c.status]) {
+      const td = document.createElement("td");
+      td.textContent = v || "";
+      tr.append(td);
+    }
+    return tr;
+  }));
+}
+
+async function refresh() {
+  const s = await (await fetch("/status")).json();
+  $("status").textContent = `Search: ${s.jobs.search} | Email finder: ${s.jobs.enrich} | Sending: ${s.jobs.send} | With email: ${s.with_email} | ${JSON.stringify(s.counts)}`;
+}
+
+refresh();
+loadContacts();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
